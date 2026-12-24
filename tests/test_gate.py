@@ -14,8 +14,6 @@ from release_gate.runner import (
     Email,
     Expected,
     TargetError,
-    evaluate,
-    load_dataset,
     score,
 )
 
@@ -113,17 +111,20 @@ def test_incompatible_or_incomplete_report_is_rejected(dataset, mismatch):
 
 def test_cli_reports_three_gate_exit_codes(monkeypatch, capsys):
     assert BASELINE.is_file()
-    monkeypatch.setattr("sys.argv", ["release-gate", str(DATASET), "--rules", str(RULES), "--baseline", str(BASELINE)])
-    real_evaluate = evaluate
-    reference = json.loads(BASELINE.read_text(encoding="utf-8"))
-    assert validate_report(load_dataset(DATASET), reference, "baseline")
+    args = ["release-gate", str(DATASET), "--rules", str(RULES), "--baseline", str(BASELINE)]
+    monkeypatch.setattr("sys.argv", args)
+    assert __main__.main() == 0
+    passed = json.loads(capsys.readouterr().out)
+    assert passed["gate"]["decision"] == "PASS"
+    assert passed["gate"]["regressions"] == []
+    assert passed["prompt_version"] == "fake-v2"
+
+    monkeypatch.setattr("sys.argv", [*args, "--target", "broken"])
     assert __main__.main() == 1
     failed = json.loads(capsys.readouterr().out)
     assert failed["gate"]["decision"] == "FAIL"
-    assert any(case["id"] == "lead-2" for case in failed["gate"]["regressions"])
-    monkeypatch.setattr(__main__, "evaluate", lambda *_: deepcopy(reference))
-    assert __main__.main() == 0
-    assert json.loads(capsys.readouterr().out)["gate"]["decision"] == "PASS"
+    assert failed["model"] == "fake-triage-broken"
+    assert {case["id"] for case in failed["gate"]["regressions"]} == {"lead-2", "support-2"}
 
     class UnavailableTarget:
         model = "unavailable"
@@ -133,7 +134,8 @@ def test_cli_reports_three_gate_exit_codes(monkeypatch, capsys):
         def run(self, email):
             raise TargetError("private provider details")
 
-    monkeypatch.setattr(__main__, "evaluate", lambda data, _target, commit: real_evaluate(data, UnavailableTarget(), commit))
+    monkeypatch.setattr("sys.argv", args)
+    monkeypatch.setattr(__main__, "FakeTarget", UnavailableTarget)
     assert __main__.main() == 2
     output = capsys.readouterr().out
     assert json.loads(output)["gate"]["decision"] == "INCOMPLETE"

@@ -75,6 +75,7 @@ def test_workflow_uses_base_policy_and_preserves_failed_artifacts() -> None:
     gate = next(step for step in steps if step.get("id") == "gate")
     assert "--baseline ../base-policy/baselines/heldout-v1.json" in gate["run"]
     assert "--rules ../base-policy/gate.yaml" in gate["run"]
+    assert "--target fake" in gate["run"]
     assert 'exit "$gate_exit"' in gate["run"]
     for name in ("Write pull request job summary", "Upload gate report"):
         assert next(step for step in steps if step["name"] == name)["if"] == "${{ always() }}"

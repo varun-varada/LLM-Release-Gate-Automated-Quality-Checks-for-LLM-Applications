@@ -47,10 +47,21 @@ unavailable when any contributing measurement is missing.
 
 The initial baseline is a synthetic reference built from the dataset labels and
 has no measured cost or latency. Change the reviewed baseline only through
-a reviewed pull request. The Step 1 fake intentionally remains unchanged,
-so the included gate demo reports FAIL for observable seed regressions. It runs
-offline. Review [FLOW.md](FLOW.md) for the gate contract. GitHub enforcement is
-added in Step 3.
+a reviewed pull request. Review [FLOW.md](FLOW.md) for the gate contract.
+
+The original fake only classified subjects. The subjects of `lead-2` and
+`support-2` are vague, so both came back as `other` with empty fields. The lead
+requests a quote in the body. The support sender asks for help with an existing
+order and says `today`, which indicates urgency. The default fake now reads those
+body signals when the subject is unclear and extracts urgency for leads and
+support. The default run passes the approved baseline.
+
+Use the original subject-only behavior to demo a blocked release locally.
+The command exits with code 1 and reports both regressions.
+
+```powershell
+python -m release_gate datasets/heldout-v1.jsonl --rules gate.yaml --baseline baselines/heldout-v1.json --target broken
+```
 
 ## Step 3 GitHub pull-request check
 
@@ -72,15 +83,14 @@ run's **Artifacts** for the complete JSON, including on failure.
    git push --set-upstream origin main
    ```
 
-2. Create a smoke PR against `main` and inspect the check. The existing fake
-   should fail and report `lead-2` and `support-2`. A real passing candidate
-   must address those regressions against the approved baseline.
+2. Create a smoke PR against `main` and inspect the check. The default fake
+   should pass against the approved baseline and populate the summary and artifact.
 
    ```powershell
    git switch -c codex/gate-smoke
    git commit --allow-empty -m "Exercise the LLM release check"
    git push --set-upstream origin codex/gate-smoke
-   gh pr create --base main --head codex/gate-smoke --title "Exercise the LLM release check" --body "Verify the gate summary and JSON artifact on failure."
+   gh pr create --base main --head codex/gate-smoke --title "Exercise the LLM release check" --body "Verify the passing gate summary and JSON artifact."
    ```
 
 3. After **LLM Release Gate** has passed on a candidate in the repository,
@@ -93,7 +103,9 @@ run's **Artifacts** for the complete JSON, including on failure.
    picker needs a successful run within the past seven days.
    [Branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule)
    [Required check troubleshooting](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
-4. Require maintainer review of changes to the workflow, runner, scorer,
-   dataset and base policy files. The check reads a trusted base revision for
-   policy, while GitHub runs the workflow and candidate code from the PR's
-   merge commit. Review remains necessary for changes to the check itself.
+4. Manually review changes to `.github/workflows/` and `release_gate/`
+   (including the runner and scorers), plus the dataset and base policy files.
+   A PR can still change the workflow, runner, or scorers that execute on its
+   merge commit. Loading the baseline and YAML from the base commit protects
+   those policy inputs. A green check alone is insufficient to approve changes
+   to the code that runs or scores it.

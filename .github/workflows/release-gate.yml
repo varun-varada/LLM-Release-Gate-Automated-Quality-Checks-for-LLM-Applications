@@ -50,7 +50,7 @@ jobs:
           result_dir="$RUNNER_TEMP/release-gate"
           test "$(git -C ../base-policy rev-parse HEAD)" = "$POLICY_COMMIT"
           gate_exit=0
-          python -m release_gate datasets/heldout-v1.jsonl \
+          python -m release_gate datasets/heldout-v1.jsonl --target fake \
             --rules ../base-policy/gate.yaml \
             --baseline ../base-policy/baselines/heldout-v1.json \
             --commit "$GITHUB_SHA" \
