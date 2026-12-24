@@ -135,13 +135,13 @@ counts, known cost and any conservative reserves for attempts with unknown usage
 python -m release_gate datasets/heldout-v2.jsonl --target groq --estimate
 ```
 
-The 40-case estimate reserves up to $0.90234880 for one attempt per case, or
-$1.80469760 for two attempts per case, at Groq's published standard rates.
-These are conservative ceilings based on the full model context for every
-attempt. The actual short-email token cost should be lower. Check current
-pricing and quota before authorizing a run. The local budget uses the published
-tariff and observed usage. Provider invoices and charges can differ if pricing
-or account terms change.
+The runner rejects requests above a conservative estimate of 4,000 input tokens
+before sending them. It counts one token per UTF-8 byte of the exact request JSON,
+including the prompt and schema, and adds 512 tokens for Groq's server-side
+template. The completion cap remains 768. If provider-reported usage exceeds
+either cap, the runner stops making new requests. The local budget uses the
+published tariff and observed usage. Check pricing and quota before authorizing
+a run. Provider charges can differ if pricing or account terms change.
 
 The runner reserves the maximum estimated cost before each request, including
 retries. It settles the reserve with provider-reported usage and keeps the full

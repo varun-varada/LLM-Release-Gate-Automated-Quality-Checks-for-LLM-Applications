@@ -19,7 +19,14 @@ from release_gate.runner import Dataset, evaluate, load_dataset, unique_object
 def evaluate_groq(dataset: Dataset, args: argparse.Namespace) -> dict[str, object]:
     import httpx
 
-    from release_gate.groq import MODEL, REQUEST_INTERVAL, Budget, GroqTarget
+    from release_gate.groq import (
+        MAX_COMPLETION_TOKENS,
+        MAX_INPUT_TOKENS,
+        MODEL,
+        REQUEST_INTERVAL,
+        Budget,
+        GroqTarget,
+    )
 
     if not args.approve_provider_calls:
         raise ValueError("Run --estimate and obtain approval before supplying --approve-provider-calls")
@@ -34,7 +41,10 @@ def evaluate_groq(dataset: Dataset, args: argparse.Namespace) -> dict[str, objec
         target = GroqTarget(client, key, budget, None if args.no_cache else args.cache_dir)
         report = evaluate(dataset, target, args.commit)
     report["provider"] = "groq"
-    report["settings"] = {"cache_bypassed": args.no_cache, "request_interval_seconds": REQUEST_INTERVAL, "model": MODEL}
+    report["settings"] = {
+        "cache_bypassed": args.no_cache, "request_interval_seconds": REQUEST_INTERVAL, "model": MODEL,
+        "max_input_tokens": MAX_INPUT_TOKENS, "max_completion_tokens": MAX_COMPLETION_TOKENS,
+    }
     report["spending"] = budget.report()
     return report
 

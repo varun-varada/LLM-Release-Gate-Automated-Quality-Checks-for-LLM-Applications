@@ -12,9 +12,12 @@ from release_gate import __main__
 from release_gate.groq import (
     ATTEMPT_CEILING,
     ENDPOINT,
+    MAX_INPUT_TOKENS,
     MODEL,
     Budget,
     GroqTarget,
+    canonical,
+    conservative_input_tokens,
     estimate,
     request_for,
 )
@@ -192,7 +195,7 @@ def test_estimate_and_real_baseline_guard_require_no_key(monkeypatch: pytest.Mon
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr("sys.argv", ["release-gate", str(HELDOUT), "--target", "groq", "--estimate"])
     assert __main__.main() == 0
-    assert Decimal(json.loads(capsys.readouterr().out)["usd_ceiling_with_retries"]) == Decimal("1.8046976")
+    assert Decimal(json.loads(capsys.readouterr().out)["usd_ceiling_with_retries"]) == Decimal("0.07651840")
     monkeypatch.setattr("sys.argv", ["release-gate", str(HELDOUT), "--target", "groq"])
     assert __main__.main() == 2
     assert "approval" in capsys.readouterr().out
@@ -227,3 +230,59 @@ def test_real_workflow_is_manual_and_uses_an_approval_environment() -> None:
     fake_workflow = (path.parent / "release-gate.yml").read_text(encoding="utf-8")
     assert "GROQ_API_KEY" not in fake_workflow
     assert "--target fake" in fake_workflow
+
+
+@pytest.mark.parametrize("conservative_tokens", [MAX_INPUT_TOKENS, MAX_INPUT_TOKENS + 1])
+def test_input_cap_counts_utf8_and_rejects_oversized_payload_before_http(conservative_tokens: int) -> None:
+    # A multibyte character makes a character-count check insufficient.
+    email = replace(EMAIL, body=EMAIL.body + "é" * 500)
+    padding = conservative_tokens - conservative_input_tokens(canonical(request_for(email)))
+    assert padding > 0
+    email = replace(email, body=email.body + "a" * padding)
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert conservative_input_tokens(request.content) == MAX_INPUT_TOKENS
+        return response()
+
+    budget = Budget(Decimal("0.15"))
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        target = GroqTarget(client, "mock", budget, None)
+        if conservative_tokens == MAX_INPUT_TOKENS:
+            assert target.run(email).output == OUTPUT
+            assert calls == budget.attempts == 1
+        else:
+            with pytest.raises(TargetError) as error:
+                target.run(email)
+            assert error.value.code == "input_limit"
+            assert calls == budget.attempts == 0
+
+
+def test_development_ceiling_and_fifteen_cent_budget_are_enforced() -> None:
+    run_estimate = estimate(len(load_dataset(DEV).cases))
+    assert run_estimate["max_requests"] == 120
+    assert Decimal(str(run_estimate["usd_ceiling_with_retries"])) == Decimal("0.11477760")
+    assert ATTEMPT_CEILING == Decimal("0.00095648")
+    budget = Budget(Decimal("0.15"))
+    clock = Clock()
+    calls = 0
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        target = GroqTarget(client, "mock", budget, None, clock=clock, sleep=clock.sleep)
+        for _ in range(78):
+            with pytest.raises(TargetError) as transient:
+                target.run(EMAIL)
+            assert transient.value.code == "transient_http_error"
+        with pytest.raises(TargetError) as exhausted:
+            target.run(EMAIL)
+        assert exhausted.value.code == "budget_exhausted"
+    assert calls == budget.attempts == 156
+    assert budget.reserved == Decimal("0.14921088")
+    assert budget.reserved < budget.limit < budget.reserved + ATTEMPT_CEILING
