@@ -46,8 +46,54 @@ run totals and the latency warning compares nearest-rank p95. A warning metric i
 unavailable when any contributing measurement is missing.
 
 The initial baseline is a synthetic reference built from the dataset labels and
-has no measured cost or latency. Review it with this change. Change it only
-through a reviewed pull request. The Step 1 fake intentionally remains unchanged,
+has no measured cost or latency. Change the reviewed baseline only through
+a reviewed pull request. The Step 1 fake intentionally remains unchanged,
 so the included gate demo reports FAIL for observable seed regressions. It runs
 offline. Review [FLOW.md](FLOW.md) for the gate contract. GitHub enforcement is
 added in Step 3.
+
+## Step 3 GitHub pull-request check
+
+The workflow runs the fake target on the PR's merge candidate using the baseline
+and threshold YAML from the exact base commit. Changes to either file in the PR
+take effect for later runs after review and merge. The job fails on both
+`FAIL` and `INCOMPLETE`. Open the PR's **Checks** tab and select **LLM Release
+Gate** to see the summary. Download `release-gate-report` under the workflow
+run's **Artifacts** for the complete JSON, including on failure.
+
+### Publish and require the check
+
+1. Create an empty GitHub repository for **LLM Release Gate**. From this repo
+   in PowerShell, use its clone URL and push the reviewed local branch.
+
+   ```powershell
+   $releaseGateRemote = Read-Host 'GitHub clone URL for LLM Release Gate'
+   git remote add origin $releaseGateRemote
+   git push --set-upstream origin main
+   ```
+
+2. Create a smoke PR against `main` and inspect the check. The existing fake
+   should fail and report `lead-2` and `support-2`. A real passing candidate
+   must address those regressions against the approved baseline.
+
+   ```powershell
+   git switch -c codex/gate-smoke
+   git commit --allow-empty -m "Exercise the LLM release check"
+   git push --set-upstream origin codex/gate-smoke
+   gh pr create --base main --head codex/gate-smoke --title "Exercise the LLM release check" --body "Verify the gate summary and JSON artifact on failure."
+   ```
+
+3. After **LLM Release Gate** has passed on a candidate in the repository,
+   open **Settings → Branches → Add classic branch protection rule**. Set the
+   branch pattern to `main`. Enable **Require a pull request before merging**
+   and **Require status checks to pass before merging**. Select
+   **LLM Release Gate** with **GitHub Actions** as the source, enable
+   **Require branches to be up to date before merging** and **Do not allow
+   bypassing the above settings**, then save. GitHub's
+   picker needs a successful run within the past seven days.
+   [Branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule)
+   [Required check troubleshooting](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+4. Require maintainer review of changes to the workflow, runner, scorer,
+   dataset and base policy files. The check reads a trusted base revision for
+   policy, while GitHub runs the workflow and candidate code from the PR's
+   merge commit. Review remains necessary for changes to the check itself.

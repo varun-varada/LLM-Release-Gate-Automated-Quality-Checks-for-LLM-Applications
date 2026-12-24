@@ -1,0 +1,84 @@
+name: Release gate
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    name: LLM Release Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      POLICY_COMMIT: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Prepare diagnostic artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-gate"
+          printf '%s\n' '{"status":"incomplete","gate":{"decision":"INCOMPLETE","blocking_rules":["The workflow did not produce a candidate report."],"warnings":[],"regressions":[]}}' \
+            > "$RUNNER_TEMP/release-gate/report.json"
+
+      - name: Check out candidate merge commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: candidate
+          persist-credentials: false
+
+      - name: Check out base policy commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base-policy
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+
+      - name: Install gate dependency
+        run: python -m pip install --disable-pip-version-check 'PyYAML==6.0.5'
+
+      - name: Run fake evaluation against base policy
+        id: gate
+        working-directory: candidate
+        shell: bash
+        run: |
+          result_dir="$RUNNER_TEMP/release-gate"
+          test "$(git -C ../base-policy rev-parse HEAD)" = "$POLICY_COMMIT"
+          gate_exit=0
+          python -m release_gate datasets/heldout-v1.jsonl \
+            --rules ../base-policy/gate.yaml \
+            --baseline ../base-policy/baselines/heldout-v1.json \
+            --commit "$GITHUB_SHA" \
+            --output "$result_dir/candidate.json" || gate_exit=$?
+          printf 'exit_code=%s\n' "$gate_exit" >> "$GITHUB_OUTPUT"
+          exit "$gate_exit"
+
+      - name: Write pull request job summary
+        if: ${{ always() }}
+        env:
+          GATE_EXIT_CODE: ${{ steps.gate.outputs.exit_code }}
+        shell: bash
+        run: |
+          if [[ ! -f candidate/release_gate/ci_report.py ]]; then
+            printf '%s\n' '## LLM Release Gate: INCOMPLETE' 'The candidate report could not be generated.' >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
+          python3 candidate/release_gate/ci_report.py \
+            --candidate "$RUNNER_TEMP/release-gate/candidate.json" \
+            --output "$RUNNER_TEMP/release-gate/report.json" \
+            --gate-exit-code "$GATE_EXIT_CODE" \
+            --policy-commit "$POLICY_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload gate report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-gate-report
+          path: ${{ runner.temp }}/release-gate/report.json
+          if-no-files-found: error
+          retention-days: 14
