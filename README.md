@@ -109,3 +109,76 @@ run's **Artifacts** for the complete JSON, including on failure.
    merge commit. Loading the baseline and YAML from the base commit protects
    those policy inputs. A green check alone is insufficient to approve changes
    to the code that runs or scores it.
+
+## Step 4 Groq evaluation
+
+The default pull-request check continues to run the eight-case fake fixture.
+That check exercises release-gate behavior. Its results say nothing about real
+model quality.
+
+Review the labels in the [60-case development split](datasets/development-v2.jsonl)
+and the [40-case held-out split](datasets/heldout-v2.jsonl) before any live run.
+Both splits use synthetic senders and cover all four categories. Use development
+cases for prompt work and reserve held-out cases for evaluation.
+
+The optional target uses Groq-hosted `openai/gpt-oss-20b`. Each request uses
+strict schema output with local validation. The runner caps completions at 768
+tokens, allows one retry for transient errors, and starts requests at least
+10 seconds apart. The report records per-attempt latency, request outcomes, token
+counts, known cost and any conservative reserves for attempts with unknown usage.
+[Model limits and pricing](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+[Groq structured outputs](https://console.groq.com/docs/structured-outputs)
+
+### Estimate before authorizing a run
+
+```powershell
+python -m release_gate datasets/heldout-v2.jsonl --target groq --estimate
+```
+
+The 40-case estimate reserves up to $0.90234880 for one attempt per case, or
+$1.80469760 for two attempts per case, at Groq's published standard rates.
+These are conservative ceilings based on the full model context for every
+attempt. The actual short-email token cost should be lower. Check current
+pricing and quota before authorizing a run. The local budget uses the published
+tariff and observed usage. Provider invoices and charges can differ if pricing
+or account terms change.
+
+The runner reserves the maximum estimated cost before each request, including
+retries. It settles the reserve with provider-reported usage and keeps the full
+reserve when usage is unknown. A budget shortfall marks the evaluation incomplete.
+The approval flag is for an explicitly authorized run and limit.
+
+```powershell
+New-Item -ItemType Directory -Path reports -Force | Out-Null
+$approvedBudget = Read-Host 'Approved spending ceiling in USD'
+python -m release_gate datasets/heldout-v2.jsonl --target groq --no-cache --max-cost-usd $approvedBudget --approve-provider-calls --output reports/groq-heldout-v2.json
+```
+
+Set `GROQ_API_KEY` via a local secret manager or a private shell environment.
+Keep the credential out of Git, reports, and chat. The ignored local cache is
+keyed by provider endpoint, account partition, adapter and prompt versions,
+and the canonical request (model, email, prompt, schema, and generation
+settings). A cache hit makes no request. Use `--no-cache` for fresh evaluation.
+Cached observations are excluded from aggregate cost and latency comparisons.
+
+The first complete Groq report is a candidate baseline. A human must review it
+and approve a separate Groq baseline through a pull request. Future comparisons
+require the same provider and model, dataset and scorer. The existing fake
+baseline stays in use for ordinary PRs.
+
+### Manual CI setup
+
+1. In **Settings → Environments**, create `groq-evaluation`. Limit deployment
+   branches to `main`, add the GitHub repository owner as a **Required reviewer**,
+   and enable **Prevent self-review** when a different maintainer dispatches.
+2. Add `GROQ_API_KEY` only as an environment secret in `groq-evaluation`.
+   This keeps the key confined to the approved job. Verify the reviewer and
+   branch restrictions before adding the key.
+3. Under **Actions → Groq evaluation (manual) → Run workflow**, select `main`
+   and enter the approved USD ceiling. Leave the confirmation unchecked for an
+   estimate-only run. For a live run, check it only after the labels and cost
+   have been approved. The estimate job runs first without the secret. The live
+   job waits for the repository owner, verifies that approval in GitHub's run history,
+   bypasses cache, and uploads a report for review. Dispatch a new run to obtain
+   a fresh approval. Fork PRs run the fake-only workflow.
+   [GitHub environment approvals](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)

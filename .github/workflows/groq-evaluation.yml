@@ -1,0 +1,107 @@
+name: Groq evaluation (manual)
+
+"on":
+  workflow_dispatch:
+    inputs:
+      max_cost_usd:
+        description: Approved maximum estimated USD for this run
+        type: string
+        required: true
+      reviewed_and_approved:
+        description: Labels reviewed and estimated spending approved
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  estimate:
+    name: Estimate Groq spend
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check 'PyYAML==6.0.5' 'httpx>=0.28,<1'
+      - name: Publish the no-network estimate
+        env:
+          APPROVED_LIMIT: ${{ inputs.max_cost_usd }}
+        run: |
+          python -m release_gate datasets/heldout-v2.jsonl --target groq --estimate
+          {
+            printf '%s\n' '## Groq spending estimate' '```json'
+            python -m release_gate datasets/heldout-v2.jsonl --target groq --estimate
+            printf '%s\n' '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          python -c 'from decimal import Decimal; import os; from release_gate.groq import Budget; Budget(Decimal(os.environ["APPROVED_LIMIT"]))'
+
+  evaluate:
+    name: Evaluate Groq after approval
+    needs: estimate
+    if: ${{ github.ref == 'refs/heads/main' && inputs.reviewed_and_approved }}
+    environment: groq-evaluation
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Prepare fallback report
+        run: |
+          mkdir -p "$RUNNER_TEMP/groq-evaluation"
+          printf '%s\n' '{"status":"incomplete","reason":"The workflow did not produce a real-model report."}' \
+            > "$RUNNER_TEMP/groq-evaluation/report.json"
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check 'PyYAML==6.0.5' 'httpx>=0.28,<1'
+      - name: Verify repository owner approved this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo "Dispatch a new run to obtain fresh approval."
+            exit 2
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            | jq --exit-status --arg owner "$GITHUB_REPOSITORY_OWNER" '
+              any(.[]; .state == "approved"
+                and (.user.login | ascii_downcase) == ($owner | ascii_downcase)
+                and any(.environments[]; .name == "groq-evaluation"))
+              ' > /dev/null || {
+                echo "Repository owner approval for groq-evaluation is required."
+                exit 2
+              }
+      - name: Evaluate held-out v2 without cache
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          APPROVED_LIMIT: ${{ inputs.max_cost_usd }}
+        shell: bash
+        run: |
+          report_dir="$RUNNER_TEMP/groq-evaluation"
+          result=0
+          python -m release_gate datasets/heldout-v2.jsonl --target groq --no-cache \
+            --max-cost-usd "$APPROVED_LIMIT" --approve-provider-calls --commit "$GITHUB_SHA" \
+            --output "$report_dir/candidate.json" || result=$?
+          if [[ -s "$report_dir/candidate.json" ]]; then
+            mv "$report_dir/candidate.json" "$report_dir/report.json"
+          fi
+          exit "$result"
+      - name: Upload real-model report for human review
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: groq-evaluation-report
+          path: ${{ runner.temp }}/groq-evaluation/report.json
+          if-no-files-found: error
+          retention-days: 14

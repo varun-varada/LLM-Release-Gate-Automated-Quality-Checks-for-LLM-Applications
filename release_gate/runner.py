@@ -40,15 +40,34 @@ class Dataset:
 
 
 @dataclass(frozen=True)
+class Attempt:
+    outcome: str
+    latency_ms: float
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cost_usd: float | None = None
+    http_status: int | None = None
+    cached_input_tokens: int | None = None
+
+
+@dataclass(frozen=True)
 class TargetResult:
     output: object
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost_usd: float | None = None
+    attempts: tuple[Attempt, ...] = ()
+    cache_hit: bool = False
+    model_revision: str | None = None
 
 
 class TargetError(Exception):
     """The target could not return a result."""
+
+    def __init__(self, message: str, *, code: str = "target_error", attempts: tuple[Attempt, ...] = ()) -> None:
+        super().__init__(message)
+        self.code = code
+        self.attempts = attempts
 
 
 class Target(Protocol):
@@ -163,8 +182,9 @@ def evaluate_case(case: Case, target: Target) -> dict[str, object]:
     }
     try:
         result = target.run(case.input)
-    except TargetError:
-        return {**metadata, "status": "target_error", "output": None, "scores": None,
+    except TargetError as error:
+        return {**metadata, "status": "target_error", "output": None, "scores": None, "error_code": error.code,
+                "attempts": [asdict(attempt) for attempt in error.attempts],
                 "latency_ms": (time.perf_counter() - started) * 1000}
     return {
         **metadata, "status": "scored", **asdict(result), "scores": score(result.output, case.expected),

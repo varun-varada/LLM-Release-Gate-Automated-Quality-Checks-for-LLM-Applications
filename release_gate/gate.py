@@ -91,7 +91,8 @@ def validate_report(dataset: Dataset, report: object, source: str) -> dict[str, 
             raise ValueError(f"{source}: missing or inconsistent scores for {case_id}")
         if "cost_usd" not in row or "latency_ms" not in row:
             raise ValueError(f"{source}: missing telemetry fields for {case_id}")
-        results[case_id] = ScoredCase(scores, optional_number(row["cost_usd"]), optional_number(row["latency_ms"]))
+        cost, latency = optional_number(row["cost_usd"]), optional_number(row["latency_ms"])
+        results[case_id] = ScoredCase(scores, None, None) if row.get("cache_hit") is True else ScoredCase(scores, cost, latency)
     if results.keys() != expected_cases.keys():
         missing = ", ".join(sorted(expected_cases.keys() - results.keys()))
         raise ValueError(f"{source}: missing case IDs: {missing}")
