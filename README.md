@@ -65,8 +65,8 @@ python -m release_gate datasets/heldout-v1.jsonl --rules gate.yaml --baseline ba
 
 ## Step 3 GitHub pull-request check
 
-The workflow runs the fake target on the PR's merge candidate using the baseline
-and threshold YAML from the exact base commit. Changes to either file in the PR
+The pull-request workflow evaluates the proposed merge with the deterministic
+fake target. It reads the baseline and threshold YAML from the exact base commit. Changes to either file in the PR
 take effect for later runs after review and merge. The job fails on both
 `FAIL` and `INCOMPLETE`. Open the PR's **Checks** tab and select **LLM Release
 Gate** to see the summary. Download `release-gate-report` under the workflow
