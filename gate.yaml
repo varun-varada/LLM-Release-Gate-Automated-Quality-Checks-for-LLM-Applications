@@ -1,0 +1,4 @@
+max_sales_lead_recall_drop_pp: 2
+max_field_accuracy_drop_pp: 3
+warn_cost_increase_percent: 20
+warn_p95_latency_increase_percent: 20

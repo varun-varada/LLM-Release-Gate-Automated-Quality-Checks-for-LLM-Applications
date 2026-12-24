@@ -3,7 +3,7 @@ import json
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Protocol, TypedDict, cast
 
 CATEGORIES = ("sales_lead", "support", "spam", "other")
 FIELD_NAMES = ("name", "company", "email", "need", "urgency")
@@ -135,7 +135,13 @@ def normalized(value: str | None) -> str | None:
     return " ".join(value.split()).casefold() if value is not None else None
 
 
-def score(output: object, expected: Expected) -> dict[str, object]:
+class Scores(TypedDict):
+    schema_valid: bool
+    category_match: bool
+    field_matches: dict[str, bool]
+
+
+def score(output: object, expected: Expected) -> Scores:
     try:
         actual = parse_output(output)
     except ValueError:
