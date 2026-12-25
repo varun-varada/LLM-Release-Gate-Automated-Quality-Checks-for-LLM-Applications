@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: release_gate
       POSTGRES_USER: release_gate
-      POSTGRES_PASSWORD: local-history-only
+      POSTGRES_PASSWORD: ${HISTORY_DB_PASSWORD:?Run scripts/init-local-env.ps1 and use --env-file .history.env}
     volumes:
       - history_data:/var/lib/postgresql/data
     healthcheck:
@@ -18,10 +18,10 @@ services:
       context: .
       target: runtime
     environment:
-      DATABASE_URL: postgresql://release_gate:local-history-only@db/release_gate
+      DATABASE_URL: postgresql://release_gate:${HISTORY_DB_PASSWORD:?Run scripts/init-local-env.ps1 and use --env-file .history.env}@db/release_gate
       SEED_DEMO: ${SEED_DEMO:-true}
     ports:
-      - "127.0.0.1:8092:8092"
+      - "127.0.0.1:${DASHBOARD_PORT:-8092}:8092"
     depends_on:
       db:
         condition: service_healthy
@@ -36,7 +36,7 @@ services:
       context: .
       target: backend-test
     environment:
-      TEST_DATABASE_URL: postgresql://release_gate:local-history-only@db/release_gate
+      TEST_DATABASE_URL: postgresql://release_gate:${HISTORY_DB_PASSWORD:?Run scripts/init-local-env.ps1 and use --env-file .history.env}@db/release_gate
     depends_on:
       db:
         condition: service_healthy

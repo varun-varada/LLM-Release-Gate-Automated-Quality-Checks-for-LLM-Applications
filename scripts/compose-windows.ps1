@@ -2,6 +2,8 @@ param([switch]$Test)
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot 'init-local-env.ps1')
+$historySettings = Join-Path $project '.history.env'
 $stage = Join-Path $env:TEMP ('llm-release-gate-build-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 $backend = 'Dockerfile', 'compose.yaml', 'pyproject.toml', 'README.md', '.dockerignore', '.github',
@@ -17,9 +19,9 @@ foreach ($item in @('package.json', 'package-lock.json', 'index.html', 'tsconfig
 Push-Location -LiteralPath $stage
 try {
   if ($Test) {
-    docker compose --profile test build test
+    docker compose --env-file $historySettings --profile test build test
   } else {
-    docker compose build app
+    docker compose --env-file $historySettings build app
   }
   if ($LASTEXITCODE -ne 0) { throw 'Docker image build failed' }
 } finally { Pop-Location }
@@ -27,9 +29,9 @@ try {
 Push-Location -LiteralPath $project
 try {
   if ($Test) {
-    docker compose run --rm test
+    docker compose --env-file $historySettings run --rm test
   } else {
-    docker compose up -d --no-build --wait
+    docker compose --env-file $historySettings up -d --no-build --wait
   }
   if ($LASTEXITCODE -ne 0) { throw 'Docker Compose did not complete successfully' }
 } finally { Pop-Location }

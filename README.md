@@ -248,7 +248,8 @@ From the LLM Release Gate repository, with Docker running:
 
 ```powershell
 if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
-docker compose up --build -d --wait
+.\scripts\init-local-env.ps1
+docker compose --env-file .history.env up --build -d --wait
 Invoke-RestMethod http://localhost:8092/api/health
 ```
 
@@ -257,13 +258,15 @@ and recent runs, **Runs** to filter results and open a side-by-side case
 comparison, and **Datasets** for versions, tags and critical cases. The theme
 button switches between light and dark. The server binds to loopback and the
 database uses a named volume. The history service and its tests need no
-provider key.
+provider key. The initialization script stores the PostgreSQL password in
+Git-ignored `.history.env`, preserving it when rerun. Compose reads this file
+separately from the optional provider settings in `.env`.
 
 On Windows, if Docker Desktop cannot resolve the Unicode workspace path, use
 the staging script from this repository:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\compose-windows.ps1
+.\scripts\compose-windows.ps1
 ```
 
 The script copies only build inputs into a temporary ASCII-named directory,
@@ -273,7 +276,7 @@ Neither local secrets nor PostgreSQL data are copied.
 ### Run the checks
 
 ```powershell
-docker compose --profile test run --rm --build test
+docker compose --env-file .history.env --profile test run --rm --build test
 Push-Location frontend
 npm ci
 npm run lint
@@ -285,7 +288,7 @@ Pop-Location
 
 The backend container runs Ruff, mypy, and pytest. Database tests use isolated
 PostgreSQL schemas on the Compose database. On Windows Unicode paths, use
-`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\compose-windows.ps1 -Test`
+`.\scripts\compose-windows.ps1 -Test`
 in place of the Docker test build command.
 
 ### Import an additional fake run
@@ -302,8 +305,8 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8092/api/runs -ContentType 
 
 The broken fake returns exit code 1 and still writes a report. Importing the
 same report again is idempotent. The dashboard stores demo runs and snapshots
-their baseline outputs for later comparisons. It leaves real-model results and
-judge agreement pending.
+their baseline outputs for later comparisons. **Live model results and judge
+agreement are pending.** Fake results measure the gate workflow only.
 
 ### Live checks later, after separate approval
 
