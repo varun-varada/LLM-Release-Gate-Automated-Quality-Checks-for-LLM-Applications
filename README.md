@@ -182,3 +182,41 @@ baseline stays in use for ordinary PRs.
    bypasses cache, and uploads a report for review. Dispatch a new run to obtain
    a fresh approval. Fork PRs run the fake-only workflow.
    [GitHub environment approvals](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+
+## Step 5 advisory reply judge
+
+The [calibration sheet](calibration/replies-v1.csv) has 40 synthetic emails,
+verified facts where applicable, and draft replies with blank score columns.
+Read the [rubric](calibration/RUBRIC.md), then copy the sheet to
+`reports/reply-quality-human.csv` and complete the last three columns before
+viewing any judge outputs. Use a separate copy so the blind fixture stays intact.
+
+Draft a separate set of simulated replies or estimate provider costs offline.
+
+```powershell
+New-Item -ItemType Directory -Path reports -Force | Out-Null
+python -m release_gate.reply_quality draft --output reports/fake-replies.json
+python -m release_gate.reply_quality draft --estimate
+python -m release_gate.reply_quality judge --estimate
+```
+
+Groq drafting sees the email and verified facts. The judge also sees the
+existing draft. It returns three validated integer ratings and a short
+reason. A 40-reply judge run makes at most 80 calls, with a conservative
+$0.07651840 ceiling at the published rates. The judge uses the existing request
+caps, timeouts, and retry policy, and bypasses cache. [Groq pricing](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+
+After explicit approval of the judge run and its budget, set `GROQ_API_KEY`
+privately and save the output to a separate file. Compare only once the
+human labels are complete.
+
+```powershell
+$approvedJudgeLimit = Read-Host 'Approved judge spending ceiling in USD'
+python -m release_gate.reply_quality judge --max-cost-usd $approvedJudgeLimit --approve-provider-calls --output reports/reply-quality-judgments.json
+python -m release_gate.reply_quality compare --human-labels reports/reply-quality-human.csv --judgments reports/reply-quality-judgments.json --output reports/reply-quality-agreement.json
+```
+
+The comparison reports binary agreement, Cohen's kappa, exact agreement per
+criterion, and false-pass and false-fail counts, rates, and case IDs. It
+requires complete human labels and a matching, complete judge report.
+The judge is advisory and is outside the pull-request merge check.

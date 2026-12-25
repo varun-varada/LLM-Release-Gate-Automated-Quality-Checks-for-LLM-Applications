@@ -1,7 +1,7 @@
 import re
 from dataclasses import asdict
 
-from release_gate.runner import FIELD_NAMES, Email, Expected, TargetResult
+from release_gate.runner import FIELD_NAMES, Email, Expected, TargetResult, parse_output
 
 BODY_QUOTE = re.compile(r"\b(?:quotes?|quotations?|pricing)\b", re.IGNORECASE)
 BODY_ORDER = re.compile(r"\borders?\b", re.IGNORECASE)
@@ -36,6 +36,17 @@ class FakeTarget:
             if self.read_body and BODY_URGENCY.search(email.body):
                 fields["urgency"] = "urgent"
         return TargetResult(asdict(Expected(category, fields)))
+
+
+    def draft(self, email: Email) -> TargetResult:
+        category = parse_output(self.run(email).output).category
+        if category == "support":
+            reply = "Thanks for flagging this. Could you share the relevant order or account reference so we can look into it?"
+        elif category == "sales_lead":
+            reply = "Thanks for your interest. Could you share what you need and your timeline so we can discuss the options?"
+        else:
+            reply = "Thanks for reaching out. Could you share a little more about what you need?"
+        return TargetResult({"reply": reply})
 
 
 class BrokenFakeTarget(FakeTarget):

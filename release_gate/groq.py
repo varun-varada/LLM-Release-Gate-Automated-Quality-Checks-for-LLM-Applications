@@ -76,16 +76,20 @@ def conservative_input_tokens(payload: bytes) -> int:
     return len(payload) + CHAT_WRAPPER_MARGIN
 
 
-def request_for(email: Email) -> dict[str, Any]:
+def structured_request(prompt: str, data: object, schema: dict[str, Any], name: str) -> dict[str, Any]:
     return {
         "model": MODEL, "stream": False, "reasoning_effort": "low", "include_reasoning": False,
         "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": canonical(asdict(email)).decode("utf-8")},
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": canonical(data).decode("utf-8")},
         ],
-        "response_format": {"type": "json_schema", "json_schema": {"name": "triage", "strict": True, "schema": SCHEMA}},
+        "response_format": {"type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema}},
     }
+
+
+def request_for(email: Email) -> dict[str, Any]:
+    return structured_request(SYSTEM_PROMPT, asdict(email), SCHEMA, "triage")
 
 
 def estimate(cases: int) -> dict[str, object]:
@@ -163,9 +167,7 @@ def output_from(payload: Any) -> object:
     if (choice.get("finish_reason") != "stop" or not isinstance(message, dict) or message.get("refusal")
             or message.get("tool_calls") or not isinstance(message.get("content"), str)):
         raise ValueError("Refused or incomplete response")
-    value = json.loads(message["content"], object_pairs_hook=unique_object)
-    parse_output(value)
-    return value
+    return json.loads(message["content"], object_pairs_hook=unique_object)
 
 
 def retry_delay(response: httpx.Response) -> float | None:
@@ -203,13 +205,13 @@ class GroqTarget:
         return self.cache_dir / f"{key}.json"
 
     @staticmethod
-    def cached_result(path: Path) -> TargetResult | None:
+    def cached_result(path: Path, validate: Callable[[object], object]) -> TargetResult | None:
         try:
             data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
             if not isinstance(data, dict):
                 return None
             value = data["output"]
-            parse_output(value)
+            validate(value)
             fingerprint = data.get("model_revision")
             return TargetResult(value, input_tokens=0, output_tokens=0, cost_usd=0.0, cache_hit=True,
                                 model_revision=fingerprint if isinstance(fingerprint, str) else None)
@@ -230,12 +232,14 @@ class GroqTarget:
                 temporary.unlink(missing_ok=True)
 
     def run(self, email: Email) -> TargetResult:
-        request = request_for(email)
+        return self.complete(request_for(email), parse_output)
+
+    def complete(self, request: dict[str, Any], validate: Callable[[object], object]) -> TargetResult:
         payload_bytes = canonical(request)
         if conservative_input_tokens(payload_bytes) > MAX_INPUT_TOKENS:
             raise TargetError("Request exceeds the conservative input token cap", code="input_limit")
         path = self.cache_path(request)
-        if path is not None and (cached := self.cached_result(path)) is not None:
+        if path is not None and (cached := self.cached_result(path, validate)) is not None:
             return cached
         attempts: list[Attempt] = []
         for number in range(MAX_ATTEMPTS):
@@ -277,6 +281,7 @@ class GroqTarget:
             self.budget.settle(usage.cost)
             try:
                 value = output_from(payload)
+                validate(value)
             except ValueError:
                 attempts.append(Attempt("invalid_output", latency, usage.input_tokens, usage.output_tokens,
                                         float(usage.cost), cached_input_tokens=usage.cached_input_tokens))
