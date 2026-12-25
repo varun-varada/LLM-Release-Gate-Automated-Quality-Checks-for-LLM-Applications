@@ -1,0 +1,44 @@
+name: llm-release-gate
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: release_gate
+      POSTGRES_USER: release_gate
+      POSTGRES_PASSWORD: local-history-only
+    volumes:
+      - history_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U release_gate -d release_gate"]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+  app:
+    build:
+      context: .
+      target: runtime
+    environment:
+      DATABASE_URL: postgresql://release_gate:local-history-only@db/release_gate
+      SEED_DEMO: ${SEED_DEMO:-true}
+    ports:
+      - "127.0.0.1:8092:8092"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: backend-test
+    environment:
+      TEST_DATABASE_URL: postgresql://release_gate:local-history-only@db/release_gate
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  history_data:

@@ -7,3 +7,6 @@ __pycache__/
 .env
 reports/
 .release-gate-cache/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/

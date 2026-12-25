@@ -1,5 +1,7 @@
 # LLM Release Gate
 
+Start the app with the [local dashboard instructions](#step-6-local-history-dashboard).
+
 Step 1 is a standalone Python runner for synthetic TriageFlow cases. It validates
 JSONL datasets and scores output shape, category and each extraction field.
 The deterministic fake target runs without credentials or network access.
@@ -220,3 +222,117 @@ The comparison reports binary agreement, Cohen's kappa, exact agreement per
 criterion, and false-pass and false-fail counts, rates, and case IDs. It
 requires complete human labels and a matching, complete judge report.
 The judge is advisory and is outside the pull-request merge check.
+
+## Step 6 local history dashboard
+
+The history service stores demo run reports, baseline outputs, and dataset
+versions in PostgreSQL. Each seeded run executes the actual fake target and gate
+against the v1 fixture. The seeded history contains a passing run, a broken fake
+run, and another passing run. The dashboard labels them as demo data. Missing
+measurements and unevaluated dataset versions appear as pending.
+
+```mermaid
+flowchart LR
+    CLI["Fake target and release gate"] --> API["FastAPI history import"]
+    API <--> PG[("PostgreSQL history")]
+    UI["React dashboard"] --> API
+    CI["GitHub pull-request check"] --> CLI
+```
+
+The dashboard is optional for CI. The pull-request job produces its own
+summary and downloadable JSON without relying on the history service.
+
+### Start the dashboard with an empty key
+
+From the LLM Release Gate repository, with Docker running:
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
+docker compose up --build -d --wait
+Invoke-RestMethod http://localhost:8092/api/health
+```
+
+Open <http://localhost:8092>. Use **Overview** for the latest decision, trend
+and recent runs, **Runs** to filter results and open a side-by-side case
+comparison, and **Datasets** for versions, tags and critical cases. The theme
+button switches between light and dark. The server binds to loopback and the
+database uses a named volume. The history service and its tests need no
+provider key.
+
+On Windows, if Docker Desktop cannot resolve the Unicode workspace path, use
+the staging script from this repository:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\compose-windows.ps1
+```
+
+The script copies only build inputs into a temporary ASCII-named directory,
+builds the image there, then starts the same Compose project in the workspace.
+Neither local secrets nor PostgreSQL data are copied.
+
+### Run the checks
+
+```powershell
+docker compose --profile test run --rm --build test
+Push-Location frontend
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+Pop-Location
+```
+
+The backend container runs Ruff, mypy, and pytest. Database tests use isolated
+PostgreSQL schemas on the Compose database. On Windows Unicode paths, use
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\compose-windows.ps1 -Test`
+in place of the Docker test build command.
+
+### Import an additional fake run
+
+With the local history API running and Python dependencies installed:
+
+```powershell
+New-Item -ItemType Directory -Path reports -Force | Out-Null
+$reportPath = "reports/fake-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+python -m release_gate datasets/heldout-v1.jsonl --target broken --rules gate.yaml --baseline baselines/heldout-v1.json --output $reportPath
+$run = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8092/api/runs -ContentType 'application/json' -Body (@{report=$run} | ConvertTo-Json -Depth 20)
+```
+
+The broken fake returns exit code 1 and still writes a report. Importing the
+same report again is idempotent. The dashboard stores demo runs and snapshots
+their baseline outputs for later comparisons. It leaves real-model results and
+judge agreement pending.
+
+### Live checks later, after separate approval
+
+1. Generate a Groq key in your account and edit the ignored `.env` locally.
+   Set `GROQ_API_KEY` to the key on a single unquoted line.
+2. Install the project with `python -m pip install -e '.[dev,history]'`. Run the
+   development-only estimate below. Verify the account, quota, and approved limit
+   before enabling provider calls. The dashboard stays in demo mode.
+
+   ```powershell
+   python -m release_gate datasets/development-v2.jsonl --target groq --estimate
+   python -m release_gate.reply_quality judge --estimate
+   ```
+
+3. After explicit authorization for the chosen run, load the key into the
+   current PowerShell process without displaying it. The following example runs
+   only the development split. Use the earlier judge command for a separately
+   approved judge-only run. A real baseline needs its own reviewed approval.
+
+   ```powershell
+   $keyLine = Get-Content -LiteralPath .env | Where-Object { $_ -match '^GROQ_API_KEY=' } | Select-Object -First 1
+   $env:GROQ_API_KEY = $keyLine.Substring('GROQ_API_KEY='.Length).Trim()
+   if (-not $env:GROQ_API_KEY) { throw 'Set GROQ_API_KEY in .env first' }
+   New-Item -ItemType Directory -Path reports -Force | Out-Null
+   $approvedBudget = Read-Host 'Approved USD limit for the development run'
+   try {
+     python -m release_gate datasets/development-v2.jsonl --target groq --no-cache --max-cost-usd $approvedBudget --approve-provider-calls --output reports/groq-development-v2.json
+   } finally {
+     Remove-Item Env:GROQ_API_KEY
+     Remove-Variable keyLine
+   }
+   ```
